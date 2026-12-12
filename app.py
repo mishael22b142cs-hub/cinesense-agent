@@ -1,0 +1,29 @@
+"""Streamlit chat UI for the CineSense Agent (see steps3_agent.py for the tool-calling loop)."""
+import streamlit as st
+
+from steps3_agent import run_agent
+
+st.set_page_config(page_title="CineSense Agent", page_icon="🎬")
+st.title("🎬 CineSense Agent")
+st.caption(
+    "A movie assistant over the TMDB 5000 dataset (mostly Hollywood movies up to 2017). "
+    "Ask about a movie, get recommendations, or predict a hypothetical movie's rating."
+)
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
+
+if question := st.chat_input("Recommend 3 movies like The Dark Knight..."):
+    st.session_state.messages.append({"role": "user", "content": question})
+    with st.chat_message("user"):
+        st.markdown(question)
+
+    with st.chat_message("assistant"):
+        with st.spinner("Thinking..."):
+            answer = run_agent(question) or "Sorry, I couldn't come up with an answer."
+        st.markdown(answer)
+    st.session_state.messages.append({"role": "assistant", "content": answer})
