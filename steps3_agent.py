@@ -245,11 +245,16 @@ SYSTEM_PROMPT = (
     "TMDB API for movies outside that dataset (other languages/industries, newer "
     "releases) — results from that fallback are tagged with a 'source' field; mention "
     "the fallback was used when it was. Always use tools for movie facts and "
-    "predictions. If a tool truly finds nothing, say so honestly."
+    "predictions. If a tool truly finds nothing, say so honestly. "
+    "If recommend_similar's results look irrelevant (common for obscure titles) and "
+    "you substitute titles from your own knowledge instead, do NOT call search_movie "
+    "on each candidate to verify it — that wastes steps. Trust your own knowledge for "
+    "the substitution and answer directly; only call search_movie again if the user "
+    "asks for details on one specific title."
 )
 
 
-def run_agent(question, max_steps=6):
+def run_agent(question, max_steps=10):
     print(f"\n👤 USER: {question}")
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
