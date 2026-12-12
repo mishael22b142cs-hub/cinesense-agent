@@ -1,4 +1,7 @@
 """Streamlit chat UI for the CineSense Agent (see steps3_agent.py for the tool-calling loop)."""
+import contextlib
+import io
+
 import streamlit as st
 
 from steps3_agent import run_agent
@@ -16,6 +19,9 @@ if "messages" not in st.session_state:
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
+        if msg.get("trace"):
+            with st.expander("Agent trace (debug)"):
+                st.code(msg["trace"])
 
 if question := st.chat_input("Recommend 3 movies like The Dark Knight..."):
     st.session_state.messages.append({"role": "user", "content": question})
@@ -24,6 +30,12 @@ if question := st.chat_input("Recommend 3 movies like The Dark Knight..."):
 
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
-            answer = run_agent(question) or "Sorry, I couldn't come up with an answer."
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                answer = run_agent(question) or "Sorry, I couldn't come up with an answer."
         st.markdown(answer)
-    st.session_state.messages.append({"role": "assistant", "content": answer})
+        trace = buf.getvalue()
+        if trace:
+            with st.expander("Agent trace (debug)"):
+                st.code(trace)
+    st.session_state.messages.append({"role": "assistant", "content": answer, "trace": trace})
