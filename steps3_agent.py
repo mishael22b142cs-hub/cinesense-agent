@@ -1,9 +1,11 @@
 import json
+import os
 import joblib
 import pandas as pd
 import numpy as np
 import faiss
 import torch
+import requests
 from dotenv import load_dotenv
 from groq import Groq
 from sentence_transformers import SentenceTransformer
@@ -14,6 +16,11 @@ load_dotenv()
 client = Groq()
 MODEL = "openai/gpt-oss-120b"
 EMBED_MODEL = "all-MiniLM-L6-v2"
+
+# Live fallback for movies outside the local TMDB-5000 dataset (e.g. non-Hollywood,
+# post-2017 titles). Needs a free API key from themoviedb.org/settings/api.
+TMDB_API_KEY = os.environ.get("TMDB_API_KEY")
+TMDB_BASE = "https://api.themoviedb.org/3"
 
 # ================= LOAD MODELS (once, at startup) =================
 # Real vector search: sentence-transformer embeddings + FAISS, instead of the old
@@ -53,26 +60,84 @@ def movie_card(i):
     }
 
 
+# ================= TMDB LIVE FALLBACK =================
+# Used only when a title isn't in the local dataset (e.g. non-Hollywood or post-2017
+# films) — it hits the real TMDB API instead of the local embeddings/catalog.
+def _tmdb_get(path, **params):
+    if not TMDB_API_KEY:
+        return None
+    params["api_key"] = TMDB_API_KEY
+    try:
+        resp = requests.get(f"{TMDB_BASE}{path}", params=params, timeout=8)
+        resp.raise_for_status()
+        return resp.json()
+    except requests.RequestException:
+        return None
+
+
+def _tmdb_find(title):
+    data = _tmdb_get("/search/movie", query=title)
+    results = (data or {}).get("results") or []
+    return results[0] if results else None
+
+
+def _tmdb_card(movie_id):
+    details = _tmdb_get(f"/movie/{movie_id}", append_to_response="credits")
+    if not details:
+        return None
+    crew = details.get("credits", {}).get("crew", [])
+    cast = details.get("credits", {}).get("cast", [])
+    return {
+        "title": details.get("title"),
+        "year": int(details["release_date"][:4]) if details.get("release_date") else None,
+        "genres": [g["name"] for g in details.get("genres", [])],
+        "rating": details.get("vote_average"),
+        "director": next((c["name"] for c in crew if c.get("job") == "Director"), None),
+        "cast": [c["name"] for c in cast[:5]],
+        "overview": (details.get("overview") or "")[:300],
+        "source": "live TMDB API (outside the local dataset)",
+    }
+
+
 # ================= TOOLS =================
 def search_movie(title):
     i = find_index(title)
-    if i is None:
-        return f"'{title}' not found in the TMDB 5000 dataset."
-    card = movie_card(i)
-    card["cast"] = catalog.loc[i, "top_cast"]
-    card["overview"] = catalog.loc[i, "overview"][:300]
+    if i is not None:
+        card = movie_card(i)
+        card["cast"] = catalog.loc[i, "top_cast"]
+        card["overview"] = catalog.loc[i, "overview"][:300]
+        return json.dumps(card)
+
+    hit = _tmdb_find(title)
+    card = _tmdb_card(hit["id"]) if hit else None
+    if card is None:
+        return f"'{title}' not found in the local dataset or on TMDB."
     return json.dumps(card)
 
 
 def recommend_similar(title, n=5):
-    i = find_index(title)
-    if i is None:
-        return f"'{title}' not found in the TMDB 5000 dataset."
     n = int(n or 5)
-    query_vector = embeddings[i:i + 1]                                  # already L2-normalized
-    scores, indices = vector_index.search(query_vector, n + 1)          # +1 to drop the query itself
-    best = [int(j) for j in indices[0] if j != i][:n]
-    return json.dumps([movie_card(j) for j in best])
+    i = find_index(title)
+    if i is not None:
+        query_vector = embeddings[i:i + 1]                              # already L2-normalized
+        scores, indices = vector_index.search(query_vector, n + 1)      # +1 to drop the query itself
+        best = [int(j) for j in indices[0] if j != i][:n]
+        return json.dumps([movie_card(j) for j in best])
+
+    hit = _tmdb_find(title)
+    if hit is None:
+        return f"'{title}' not found in the local dataset or on TMDB."
+    data = _tmdb_get(f"/movie/{hit['id']}/recommendations")
+    results = (data or {}).get("results") or []
+    if not results:
+        return f"TMDB has no recommendations listed for '{title}'."
+    cards = [{
+        "title": r.get("title"),
+        "year": int(r["release_date"][:4]) if r.get("release_date") else None,
+        "rating": r.get("vote_average"),
+        "source": "live TMDB API (outside the local dataset)",
+    } for r in results[:n]]
+    return json.dumps(cards)
 
 
 def top_movies_by_genre(genre, min_votes=500, n=5):
@@ -174,9 +239,13 @@ TOOL_SCHEMAS = [
 
 # ================= AGENT LOOP (same as Step 2) =================
 SYSTEM_PROMPT = (
-    "You are CineSense, a movie assistant. Your data is the TMDB 5000 dataset "
-    "(mostly Hollywood movies released up to 2017). Always use tools for movie facts "
-    "and predictions. If something is not in the data, say so honestly."
+    "You are CineSense, a movie assistant. Your primary data is the TMDB 5000 dataset "
+    "(mostly Hollywood movies released up to 2017), used for recommendations and the "
+    "rating predictor. search_movie and recommend_similar also fall back to the live "
+    "TMDB API for movies outside that dataset (other languages/industries, newer "
+    "releases) — results from that fallback are tagged with a 'source' field; mention "
+    "the fallback was used when it was. Always use tools for movie facts and "
+    "predictions. If a tool truly finds nothing, say so honestly."
 )
 
 

@@ -27,6 +27,12 @@ and chaining them across multiple steps.
   and the comparison is kept in the repo on purpose, as evidence, not a sales pitch.
 - **API** (`api.py`): minimal FastAPI wrapper (`POST /ask`) so the agent is a deployable
   HTTP service, not just a local script.
+- **Streamlit UI** (`app.py`): a chat front-end over the same agent loop, deployed on
+  Streamlit Community Cloud.
+- **Live TMDB fallback**: `search_movie` and `recommend_similar` fall back to the real
+  TMDB API (`TMDB_API_KEY` env var) for movies outside the local 2017 Hollywood
+  dataset — other languages/industries, newer releases. Fallback results are tagged
+  `"source": "live TMDB API"`. Without a key, the agent just reports what's missing.
 - **Deployment**: `Dockerfile` + `.github/workflows/deploy.yml` (GitHub Actions builds
   and pushes the image to Amazon ECR on every push to `main`) + `DEPLOYMENT.md`
   (step-by-step AWS CLI commands to run an AWS App Runner service from that image,
@@ -38,7 +44,7 @@ and chaining them across multiple steps.
 cd cinesense-agent
 python -m venv .venv && .venv/Scripts/activate      # or source .venv/bin/activate
 pip install -r requirements.txt
-# put your real key in .env: GROQ_API_KEY=...
+# put your real keys in .env: GROQ_API_KEY=...  TMDB_API_KEY=... (optional, free at themoviedb.org/settings/api)
 python steps3_agent.py                 # runs the 5 example questions
 uvicorn api:app --reload               # or serve it as an API, http://127.0.0.1:8000/docs
 ```
