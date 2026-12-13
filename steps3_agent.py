@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import joblib
@@ -99,6 +100,37 @@ def _tmdb_card(movie_id):
     }
 
 
+def _tmdb_find_person(name):
+    data = _tmdb_get("/search/person", query=name)
+    results = (data or {}).get("results") or []
+    return results[0] if results else None
+
+
+def _tmdb_person_card(person_id, name_hint=None):
+    credits = _tmdb_get(f"/person/{person_id}/movie_credits")
+    if not credits:
+        return None
+    today = datetime.date.today().isoformat()
+    entries = [{
+        "title": c.get("title"),
+        "release_date": c.get("release_date"),
+        "role": "acting",
+        "character": c.get("character"),
+    } for c in credits.get("cast", []) if c.get("release_date") and c["release_date"] <= today]
+    entries += [{
+        "title": c.get("title"),
+        "release_date": c.get("release_date"),
+        "role": c.get("job") or "crew",
+    } for c in credits.get("crew", []) if c.get("release_date") and c["release_date"] <= today]
+    entries.sort(key=lambda e: e["release_date"], reverse=True)
+    return {
+        "name": name_hint,
+        "latest_movie": entries[0] if entries else None,
+        "recent_movies": entries[:5],
+        "source": "live TMDB API (person lookup)",
+    }
+
+
 # ================= TOOLS =================
 def search_movie(title):
     i = find_index(title)
@@ -110,8 +142,29 @@ def search_movie(title):
 
     hit = _tmdb_find(title)
     card = _tmdb_card(hit["id"]) if hit else None
+    if card is not None:
+        return json.dumps(card)
+
+    # No movie by that name anywhere — it might be a person's name instead
+    # (e.g. "Balan" the actor, not a film called "Balan").
+    person_hit = _tmdb_find_person(title)
+    if person_hit is not None:
+        person_card = _tmdb_person_card(person_hit["id"], name_hint=person_hit.get("name"))
+        if person_card is not None:
+            person_card["note"] = f"'{title}' is not a movie — it matched a person. Use search_person for more."
+            return json.dumps(person_card)
+
+    return f"'{title}' not found in the local dataset or on TMDB, as either a movie or a person."
+
+
+def search_person(name):
+    hit = _tmdb_find_person(name)
+    if hit is None:
+        return f"'{name}' not found as a person on TMDB."
+    card = _tmdb_person_card(hit["id"], name_hint=hit.get("name"))
     if card is None:
-        return f"'{title}' not found in the local dataset or on TMDB."
+        return f"No filmography found for '{name}' on TMDB."
+    card["known_for_department"] = hit.get("known_for_department")
     return json.dumps(card)
 
 
@@ -168,6 +221,7 @@ def predict_rating(budget_millions, runtime, genre, year=2026):
 
 AVAILABLE_TOOLS = {
     "search_movie": search_movie,
+    "search_person": search_person,
     "recommend_similar": recommend_similar,
     "top_movies_by_genre": top_movies_by_genre,
     "predict_rating": predict_rating,
@@ -184,6 +238,18 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {"title": {"type": "string", "description": "Movie title"}},
                 "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_person",
+            "description": "Look up a film-industry person (actor, director, etc.) via the live TMDB database: who they are and their filmography, including their most recent movie release. Use this for questions like 'X's latest movie' or 'who is X'.",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Person's name"}},
+                "required": ["name"],
             },
         },
     },
@@ -244,7 +310,10 @@ SYSTEM_PROMPT = (
     "rating predictor. search_movie and recommend_similar also fall back to the live "
     "TMDB API for movies outside that dataset (other languages/industries, newer "
     "releases) — results from that fallback are tagged with a 'source' field; mention "
-    "the fallback was used when it was. Always use tools for movie facts and "
+    "the fallback was used when it was. search_movie also auto-falls-back to a person "
+    "lookup if the name isn't a movie at all (tagged 'note' in the result) — if a user "
+    "asks about a person directly (e.g. 'X's latest movie', 'who is X'), call "
+    "search_person instead of search_movie. Always use tools for movie facts and "
     "predictions. If a tool truly finds nothing, say so honestly. "
     "If recommend_similar's results look irrelevant (common for obscure titles) and "
     "you substitute titles from your own knowledge instead, do NOT call search_movie "
