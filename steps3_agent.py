@@ -168,6 +168,17 @@ def search_person(name):
     return json.dumps(card)
 
 
+_GENRE_MAP = None
+
+
+def _tmdb_genre_map():
+    global _GENRE_MAP
+    if _GENRE_MAP is None:
+        data = _tmdb_get("/genre/movie/list")
+        _GENRE_MAP = {g["id"]: g["name"] for g in (data or {}).get("genres", [])} or {}
+    return _GENRE_MAP
+
+
 def recommend_similar(title, n=5):
     n = int(n or 5)
     i = find_index(title)
@@ -184,13 +195,23 @@ def recommend_similar(title, n=5):
     results = (data or {}).get("results") or []
     if not results:
         return f"TMDB has no recommendations listed for '{title}'."
+    genre_map = _tmdb_genre_map()
     cards = [{
         "title": r.get("title"),
         "year": int(r["release_date"][:4]) if r.get("release_date") else None,
         "rating": r.get("vote_average"),
-        "source": "live TMDB API (outside the local dataset)",
+        "genres": [genre_map.get(gid, str(gid)) for gid in r.get("genre_ids", [])],
+        "overview": (r.get("overview") or "")[:200],
     } for r in results[:n]]
-    return json.dumps(cards)
+    return json.dumps({
+        "about_the_movie_you_asked_about": {
+            "title": hit.get("title"),
+            "genres": [genre_map.get(gid, str(gid)) for gid in hit.get("genre_ids", [])],
+            "overview": (hit.get("overview") or "")[:300],
+        },
+        "recommendations": cards,
+        "source": "live TMDB API (outside the local dataset)",
+    })
 
 
 def top_movies_by_genre(genre, min_votes=500, n=5):
@@ -320,11 +341,16 @@ SYSTEM_PROMPT = (
     "when in doubt for 'latest movie' style questions, check both. Always use tools "
     "for movie facts and "
     "predictions. If a tool truly finds nothing, say so honestly. "
-    "If recommend_similar's results look irrelevant (common for obscure titles) and "
-    "you substitute titles from your own knowledge instead, do NOT call search_movie "
-    "on each candidate to verify it — that wastes steps. Trust your own knowledge for "
-    "the substitution and answer directly; only call search_movie again if the user "
-    "asks for details on one specific title."
+    "recommend_similar's TMDB fallback returns 'about_the_movie_you_asked_about' (the "
+    "source movie's real genres/overview) alongside each candidate's own genres/"
+    "overview — judge relevance from THAT actual plot/genre data, not from a vague "
+    "cultural guess about the title (e.g. assuming any Malayalam ensemble film must be "
+    "a breezy comedy — check whether it's actually a thriller, drama, etc. first). If "
+    "the candidates genuinely don't fit the source movie's real genre/plot and you "
+    "substitute titles from your own knowledge instead, match that same real tone/"
+    "genre — but do NOT call search_movie on each substitute candidate to verify it "
+    "individually, that wastes steps. Only call search_movie again if the user asks "
+    "for details on one specific title."
 )
 
 
