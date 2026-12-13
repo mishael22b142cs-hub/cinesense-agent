@@ -355,16 +355,18 @@ SYSTEM_PROMPT = (
     "real genre/plot, not a cultural stereotype about the title — do NOT call "
     "search_movie on each substitute candidate to verify it individually, that wastes "
     "steps. Only call search_movie again if the user asks for details on one specific "
-    "title."
+    "title. The conversation may include earlier turns — a follow-up like 'I need "
+    "Malayalam' or 'what about something funnier' refers back to whatever movie/list "
+    "was just discussed; re-run the relevant tool (e.g. recommend_similar) with that "
+    "earlier movie in mind rather than answering as a fresh, unrelated request."
 )
 
 
-def run_agent(question, max_steps=10):
+def run_agent(question, history=None, max_steps=10):
     print(f"\n👤 USER: {question}")
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": question},
-    ]
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.extend(history or [])
+    messages.append({"role": "user", "content": question})
 
     for step in range(1, max_steps + 1):
         response = client.chat.completions.create(

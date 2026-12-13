@@ -23,7 +23,13 @@ for msg in st.session_state.messages:
             with st.expander("Agent trace (debug)"):
                 st.code(msg["trace"])
 
+MAX_HISTORY_TURNS = 6  # last N user/assistant messages sent back to the model, to bound token usage
+
 if question := st.chat_input("Recommend 3 movies like The Dark Knight..."):
+    history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in st.session_state.messages[-MAX_HISTORY_TURNS:]
+    ]
     st.session_state.messages.append({"role": "user", "content": question})
     with st.chat_message("user"):
         st.markdown(question)
@@ -32,7 +38,7 @@ if question := st.chat_input("Recommend 3 movies like The Dark Knight..."):
         with st.spinner("Thinking..."):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                answer = run_agent(question) or "Sorry, I couldn't come up with an answer."
+                answer = run_agent(question, history=history) or "Sorry, I couldn't come up with an answer."
         st.markdown(answer)
         trace = buf.getvalue()
         if trace:
